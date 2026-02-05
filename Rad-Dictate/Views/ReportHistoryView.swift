@@ -8,25 +8,50 @@ struct ReportHistoryView: View {
         animation: .default)
     private var reports: FetchedResults<Report>
 
+    @State private var errorMessage: String?
+    @State private var showError: Bool = false
+
     var body: some View {
-        List {
-            ForEach(reports) { report in
-                NavigationLink(destination: DictationView(report: report)) {
-                    VStack(alignment: .leading) {
-                        if let createdAt = report.createdAt {
-                            Text("Report from \(createdAt, formatter: itemFormatter)")
-                        } else {
-                            Text("Report from an unknown date")
+        Group {
+            if reports.isEmpty {
+                VStack(spacing: 12) {
+                    Text("No Reports")
+                        .font(.title2)
+                        .foregroundColor(.secondary)
+                    Text("Saved reports will appear here.")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List {
+                    ForEach(reports) { report in
+                        NavigationLink(destination: DictationView(report: report)) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                if let createdAt = report.createdAt {
+                                    Text("Report from \(createdAt, formatter: itemFormatter)")
+                                        .font(.body)
+                                } else {
+                                    Text("Report (unknown date)")
+                                        .font(.body)
+                                }
+                                Text(report.findings ?? "No findings")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(2)
+                            }
                         }
-                        Text(report.findings ?? "No findings")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
                     }
+                    .onDelete(perform: deleteItems)
                 }
             }
-            .onDelete(perform: deleteItems)
         }
         .navigationTitle("Report History")
+        .alert("Error", isPresented: $showError) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(errorMessage ?? "An unknown error occurred.")
+        }
     }
 
     private func deleteItems(offsets: IndexSet) {
@@ -36,8 +61,8 @@ struct ReportHistoryView: View {
             do {
                 try viewContext.save()
             } catch {
-                let nsError = error as NSError
-                fatalError("Unresolved error \(nsError), \(nsError.userInfo)")
+                errorMessage = "Failed to delete report: \(error.localizedDescription)"
+                showError = true
             }
         }
     }
@@ -45,7 +70,7 @@ struct ReportHistoryView: View {
 
 private let itemFormatter: DateFormatter = {
     let formatter = DateFormatter()
-    formatter.dateStyle = .short
-    formatter.timeStyle = .medium
+    formatter.dateStyle = .medium
+    formatter.timeStyle = .short
     return formatter
 }()

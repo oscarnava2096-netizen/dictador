@@ -7,11 +7,22 @@ import AVFoundation
 // NSSpeechRecognitionUsageDescription: "This app requires speech recognition access to transcribe your dictation."
 
 class SpeechRecognizer: NSObject {
-    private let speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))!
+    private let speechRecognizer: SFSpeechRecognizer?
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
     private let audioEngine = AVAudioEngine()
+
     var transcriptHandler: ((String) -> Void)?
+    var errorHandler: ((String) -> Void)?
+
+    override init() {
+        self.speechRecognizer = SFSpeechRecognizer(locale: Locale.current)
+        super.init()
+    }
+
+    var isAvailable: Bool {
+        return speechRecognizer?.isAvailable ?? false
+    }
 
     func requestAuthorization(completion: @escaping (Bool) -> Void) {
         SFSpeechRecognizer.requestAuthorization { authStatus in
@@ -31,6 +42,11 @@ class SpeechRecognizer: NSObject {
     }
 
     func startTranscribing() {
+        guard let speechRecognizer = speechRecognizer, speechRecognizer.isAvailable else {
+            errorHandler?("Speech recognition is not available on this device.")
+            return
+        }
+
         if recognitionTask != nil {
             recognitionTask?.cancel()
             recognitionTask = nil
@@ -41,20 +57,24 @@ class SpeechRecognizer: NSObject {
             try audioSession.setCategory(.record, mode: .measurement, options: .duckOthers)
             try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
         } catch {
-            print("audioSession properties weren't set because of an error.")
+            errorHandler?("Failed to configure audio session: \(error.localizedDescription)")
+            return
         }
 
         recognitionRequest = SFSpeechAudioBufferRecognitionRequest()
 
-        let inputNode = audioEngine.inputNode
-
         guard let recognitionRequest = recognitionRequest else {
-            fatalError("Unable to create an SFSpeechAudioBufferRecognitionRequest object")
+            errorHandler?("Unable to create speech recognition request.")
+            return
         }
 
         recognitionRequest.shouldReportPartialResults = true
 
-        recognitionTask = speechRecognizer.recognitionTask(with: recognitionRequest, resultHandler: { (result, error) in
+        let inputNode = audioEngine.inputNode
+
+        recognitionTask = speechRecognizer.recognitionTask(with: recognitionRequest) { [weak self] (result, error) in
+            guard let self = self else { return }
+
             var isFinal = false
 
             if let result = result {
@@ -65,15 +85,18 @@ class SpeechRecognizer: NSObject {
             if error != nil || isFinal {
                 self.audioEngine.stop()
                 inputNode.removeTap(onBus: 0)
-
                 self.recognitionRequest = nil
                 self.recognitionTask = nil
+
+                if let error = error, !isFinal {
+                    self.errorHandler?("Speech recognition error: \(error.localizedDescription)")
+                }
             }
-        })
+        }
 
         let recordingFormat = inputNode.outputFormat(forBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: recordingFormat) { (buffer, when) in
-            self.recognitionRequest?.append(buffer)
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: recordingFormat) { [weak self] (buffer, _) in
+            self?.recognitionRequest?.append(buffer)
         }
 
         audioEngine.prepare()
@@ -81,7 +104,8 @@ class SpeechRecognizer: NSObject {
         do {
             try audioEngine.start()
         } catch {
-            print("audioEngine couldn't start because of an error.")
+            errorHandler?("Audio engine failed to start: \(error.localizedDescription)")
+            cleanup()
         }
     }
 
@@ -89,5 +113,18 @@ class SpeechRecognizer: NSObject {
         audioEngine.stop()
         recognitionRequest?.endAudio()
         recognitionTask?.cancel()
+        recognitionTask = nil
+        recognitionRequest = nil
+    }
+
+    private func cleanup() {
+        audioEngine.stop()
+        audioEngine.inputNode.removeTap(onBus: 0)
+        recognitionRequest = nil
+        recognitionTask = nil
+    }
+
+    deinit {
+        stopTranscribing()
     }
 }
