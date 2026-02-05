@@ -6,6 +6,9 @@ class DictationViewModel: ObservableObject {
     @Published var report: Report
     @Published var isRecording: Bool = false
     @Published var selectedSection: ReportSection = .findings
+    @Published var errorMessage: String?
+    @Published var showError: Bool = false
+    @Published var showSaveConfirmation: Bool = false
 
     private let speechRecognizer = SpeechRecognizer()
     private var textSnapshot: [ReportSection: String] = [:]
@@ -36,9 +39,23 @@ class DictationViewModel: ObservableObject {
                 self.report.impression = fullText
             }
         }
+
+        self.speechRecognizer.errorHandler = { [weak self] message in
+            DispatchQueue.main.async {
+                self?.isRecording = false
+                self?.errorMessage = message
+                self?.showError = true
+            }
+        }
     }
 
     func startRecording() {
+        guard speechRecognizer.isAvailable else {
+            errorMessage = "Speech recognition is not available."
+            showError = true
+            return
+        }
+
         textSnapshot[.technique] = report.technique ?? ""
         textSnapshot[.findings] = report.findings ?? ""
         textSnapshot[.impression] = report.impression ?? ""
@@ -68,9 +85,10 @@ class DictationViewModel: ObservableObject {
     func saveReport() {
         do {
             try viewContext.save()
+            showSaveConfirmation = true
         } catch {
-            let nsError = error as NSError
-            fatalError("Unresolved error \(nsError), \(nsError.userInfo)")
+            errorMessage = "Failed to save report: \(error.localizedDescription)"
+            showError = true
         }
     }
 
@@ -84,6 +102,9 @@ class DictationViewModel: ObservableObject {
     }
 
     func newReport() {
+        if isRecording {
+            stopRecording()
+        }
         let newReport = Report(context: viewContext)
         newReport.id = UUID()
         newReport.createdAt = Date()
